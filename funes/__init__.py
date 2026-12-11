@@ -1,1 +1,1 @@
-"""Funes: map abstract public roles to concrete offices and their sources."""
+"""Funes: extract holders of public positions from supplied sources."""
