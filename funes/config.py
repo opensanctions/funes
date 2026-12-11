@@ -1,32 +1,18 @@
-"""Typed application configuration loaded from the environment."""
+"""Office resolution configuration."""
 
 import os
-from dataclasses import dataclass
-from datetime import timedelta
-
-from pravda import PravdaConfig
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class Config:
-    database_url: str
-    pravda: PravdaConfig
+    brave_api_key: str = field(repr=False)
     model: str
-    input_base_path: str
-    sessions_base_path: str
-    revisit_interval: timedelta
 
 
 def load_config() -> Config:
-    """Load and validate all settings from the environment."""
+    """Read required settings when the command runs, not on import."""
     return Config(
-        database_url=os.environ["FUNES_DATABASE_URI"],
-        pravda=PravdaConfig(
-            browser_ws_url=os.environ["PRAVDA_BROWSER_WS_URL"],
-            storage_base_path=os.environ["PRAVDA_STORAGE_BASE_PATH"],
-        ),
+        brave_api_key=os.environ["BRAVE_API_KEY"],
         model=os.environ["MODEL"],
-        input_base_path=os.environ["INPUT_BASE_PATH"],
-        sessions_base_path=os.environ["SESSIONS_BASE_PATH"],
-        revisit_interval=timedelta(days=float(os.environ["REVISIT_INTERVAL_DAYS"])),
     )

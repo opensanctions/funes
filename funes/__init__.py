@@ -1,4 +1,1 @@
-"""Funes: turn web pages into structured data about political position holders.
-
-Orchestrates web capture (via Pravda), LLM extraction, and PostgreSQL storage.
-"""
+"""Funes: map abstract public roles to concrete offices and their sources."""

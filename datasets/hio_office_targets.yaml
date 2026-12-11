@@ -1,0 +1,34 @@
+# Title hints are search guesses, not assertions about official titles.
+# Seed URLs are starting points selected from hio_leadership.yaml.
+- id: who-executive-head
+  body: World Health Organization
+  role: executive head
+  title_hints:
+    - Director-General
+  seed_urls:
+    - https://www.who.int/director-general/who-headquarters-leadership-team
+
+- id: nato-executive-head
+  body: North Atlantic Treaty Organisation
+  role: executive head
+  title_hints:
+    - Secretary General
+  seed_urls:
+    - https://www.nato.int/en/about-us/organization/nato-structure/nato-secretary-general
+    - https://www.nato.int/en/about-us/organization/who-we-are
+
+- id: unesco-executive-head
+  body: United Nations Educational, Scientific and Cultural Organization
+  role: executive head
+  title_hints:
+    - Director-General
+  seed_urls:
+    - https://www.unesco.org/en/governance
+
+- id: imf-executive-head
+  body: International Monetary Fund
+  role: executive head
+  title_hints:
+    - Managing Director
+  seed_urls:
+    - https://www.imf.org/en/about/senior-officials
