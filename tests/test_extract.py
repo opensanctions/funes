@@ -1,0 +1,170 @@
+import asyncio
+import json
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from pravda import InfrastructureError, Snapshot, Storage
+from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
+from pydantic_ai.models.function import FunctionModel
+
+from funes.extract import extract_holders, extraction_agent, load_positions
+
+
+def run_pipeline(tmp_path, capture, storage):
+    seeds = tmp_path / "positions.yaml"
+    seeds.write_text(
+        "- position: Director-General of the Example Council\n"
+        "  urls: [https://example.org/leaders]\n",
+        encoding="utf-8",
+    )
+
+    async def collect():
+        return [
+            result
+            async for result in extract_holders(
+                load_positions(seeds),
+                capture=capture,
+                storage=storage,
+                snapshot_dir=tmp_path / "snapshots",
+                model="test",
+            )
+        ]
+
+    return asyncio.run(collect())
+
+
+@pytest.mark.parametrize(
+    ("status", "html", "expected_markdown", "tool", "args"),
+    [
+        (
+            200,
+            (
+                "<h1>Former Directors-General</h1><table><tr><th>Name</th><th>Since</th></tr>"
+                "<tr><td>Alex Example</td><td>2018</td></tr></table>"
+            ),
+            "| Alex Example | 2018 |",
+            "hit",
+            {"holders": [{"name": "Alex Example", "start_date": "2018"}]},
+        ),
+        (
+            200,
+            "<h1>About the council</h1><p>The council's offices are open daily.</p>",
+            "# About the council",
+            "miss",
+            {"reason": "The page gives the council's hours but names no holders."},
+        ),
+        (
+            404,
+            "<h1>Page not found</h1>",
+            "# Page not found",
+            "miss",
+            {"reason": "The source returns a not-found page."},
+        ),
+        (
+            200,
+            "<h1>Checking your browser</h1>",
+            "# Checking your browser",
+            "broken",
+            {"reason": "A browser challenge blocked the page content."},
+        ),
+    ],
+)
+def test_rendered_snapshot_is_saved_and_markdown_goes_to_agent(
+    tmp_path, status, html, expected_markdown, tool, args
+):
+    storage = Storage.from_url(str(tmp_path / "artifacts"))
+    snapshot_id = uuid4()
+    snapshot_file = tmp_path / "snapshots" / f"{snapshot_id}.json"
+    archive = {"log": {"entries": [{"request": {"url": "https://example.org/"}}]}}
+
+    async def capture(url):
+        assert url == "https://example.org/leaders"
+        return Snapshot(
+            id=snapshot_id,
+            url=url,
+            final_url="https://example.org/leadership",
+            captured_at=datetime(2026, 12, 1, tzinfo=UTC),
+            http_status=status,
+            error=None,
+            rendered_html=await storage.put_artifact(html.encode(), "html", url),
+            screenshot=await storage.put_artifact(b"image", "png", url),
+            http_archive=archive,
+        )
+
+    def extract(messages, info):
+        assert snapshot_file.exists()
+        assert (
+            "Target position: Director-General of the Example Council"
+            in info.instructions
+        )
+        assert not info.function_tools
+        [prompt] = [
+            part.content
+            for message in messages
+            for part in message.parts
+            if isinstance(part, UserPromptPart)
+        ]
+        assert expected_markdown in prompt
+        assert f"HTTP status: {status}" in prompt
+        assert html not in prompt
+        return ModelResponse(parts=[ToolCallPart(tool, args)])
+
+    with extraction_agent.override(model=FunctionModel(extract)):
+        [result] = run_pipeline(tmp_path, capture, storage)
+
+    assert result.snapshot_id == snapshot_id
+    assert result.position == "Director-General of the Example Council"
+    assert result.url == "https://example.org/leaders"
+    snapshot = json.loads(snapshot_file.read_text())
+    assert snapshot["final_url"] == "https://example.org/leadership"
+    assert snapshot["http_status"] == status
+    assert snapshot["captured_at"] == "2026-12-01T00:00:00Z"
+    assert snapshot["http_archive"] == archive
+    assert snapshot["rendered_html"] and snapshot["screenshot"]
+    expected_outcome = {"kind": tool, **args}
+    if tool == "hit":
+        expected_outcome["holders"] = [dict(args["holders"][0], end_date=None)]
+    assert result.outcome.model_dump() == expected_outcome
+
+
+def test_failed_capture_is_saved_without_calling_the_agent(tmp_path):
+    storage = Storage.from_url(str(tmp_path / "artifacts"))
+    snapshot_id = uuid4()
+
+    async def capture(url):
+        return Snapshot(
+            id=snapshot_id,
+            url=url,
+            final_url=None,
+            captured_at=datetime(2026, 12, 1, tzinfo=UTC),
+            http_status=None,
+            error="Capture timed out",
+            rendered_html=None,
+            screenshot=None,
+            http_archive=None,
+        )
+
+    def unexpected_call(messages, info):
+        pytest.fail("The agent must not run without rendered HTML")
+
+    with extraction_agent.override(model=FunctionModel(unexpected_call)):
+        [result] = run_pipeline(tmp_path, capture, storage)
+
+    assert result.snapshot_id == snapshot_id
+    assert result.outcome.model_dump() == {
+        "kind": "broken",
+        "reason": "Capture timed out",
+    }
+    snapshot_file = tmp_path / "snapshots" / f"{snapshot_id}.json"
+    assert json.loads(snapshot_file.read_text())["error"] == "Capture timed out"
+
+
+def test_capture_infrastructure_error_remains_a_run_error(tmp_path):
+    async def capture(url):
+        raise InfrastructureError("Browser endpoint unavailable")
+
+    storage = Storage.from_url(str(tmp_path / "artifacts"))
+    with pytest.raises(InfrastructureError, match="Browser endpoint unavailable"):
+        run_pipeline(tmp_path, capture, storage)
+    assert not list((tmp_path / "snapshots").iterdir())

@@ -2,7 +2,8 @@
 
 Funes is for extracting holders of named public positions from supplied pages.
 The starter list in `datasets/positions.yaml` contains only `position` and `urls`.
-There is no discovery stage, and holder extraction is not implemented yet.
+Funes captures those URLs with Pravda and extracts holders from their rendered
+HTML as Markdown. There is no discovery stage.
 
 ## Conventions
 

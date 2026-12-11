@@ -4,11 +4,18 @@ version = "0.1.0"
 description = "Orchestrate web capture and LLM extraction of political position holders into structured data."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "markdownify>=1.2.4",
+    "opensanctions-pravda>=0.9.0",
+    "pydantic>=2.14.4",
+    "pydantic-ai-slim[openai]>=2.34,<3",
+    "pyyaml>=6.0.3",
+]
 
 [dependency-groups]
 dev = [
     "pre-commit>=4.6.0",
+    "pytest>=9.2.0",
     "ruff>=0.15.16",
 ]
 
