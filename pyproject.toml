@@ -8,15 +8,15 @@ dependencies = [
     "markdownify>=1.2.4",
     "opensanctions-pravda>=0.9.0",
     "pydantic>=2.14.4",
-    "pydantic-ai-slim[openai]>=2.34,<3",
-    "pyyaml>=6.0.3",
+    "pydantic-ai-slim[openai]>=2.81.0,<3",
+    "pyyaml>=6.0.4",
 ]
 
 [dependency-groups]
 dev = [
-    "pre-commit>=4.6.0",
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
-    "ruff>=0.15.16",
+    "ruff>=0.17.7",
 ]
 
 [project.scripts]
