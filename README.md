@@ -3,9 +3,14 @@
 Funes extracts who held a named public position from supplied source pages.
 It does not search for positions or sources.
 
-The starter list, [`datasets/positions.yaml`](datasets/positions.yaml), contains
-four positions. Each entry has just `position` (the office name) and `urls`
+The curated list, [`datasets/positions.yaml`](datasets/positions.yaml), pairs
+38 positions with 50 distinct URLs. The first four positions retain the original
+seven-page baseline. Each entry has just `position` (the office name) and `urls`
 (pages that name holders of that office).
+
+The sample includes biographies, appointment announcements, current rosters
+and historical lists in seven languages. It was selected for holder evidence,
+not to measure how often a candidate URL turns out to be irrelevant.
 
 The broader [HIO catalogue](datasets/hio_leadership.yaml) is reference material,
 not pipeline input.
