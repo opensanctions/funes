@@ -1,31 +1,16 @@
-"""Capture supplied pages and extract evidence about one named position at a time."""
+"""Extract evidence about one named position at a time from saved pages."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-import yaml
-from markdownify import markdownify
-from pravda import Snapshot, Storage
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    HttpUrl,
-    StringConstraints,
-    TypeAdapter,
-)
+from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import Agent, RunContext, ToolOutput
 
+from funes.capture import CapturedPage
+
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-
-
-class PositionSeed(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    position: NonBlank
-    urls: list[HttpUrl] = Field(min_length=1)
 
 
 class Holder(BaseModel):
@@ -50,6 +35,7 @@ class BrokenSnapshot(BaseModel):
 
 
 class ExtractionResult(BaseModel):
+    model: str
     position: str
     url: str
     snapshot_id: UUID
@@ -86,49 +72,29 @@ def target_position(ctx: RunContext[str]) -> str:
     return f"Target position: {ctx.deps}"
 
 
-def load_positions(path: Path) -> list[PositionSeed]:
-    return TypeAdapter(list[PositionSeed]).validate_python(
-        yaml.safe_load(path.read_text(encoding="utf-8"))
-    )
-
-
 async def extract_holders(
-    positions: list[PositionSeed],
-    *,
-    capture: Callable[[str], Awaitable[Snapshot]],
-    storage: Storage,
-    snapshot_dir: Path,
-    model: str,
+    captures: Path, *, model: str
 ) -> AsyncIterator[ExtractionResult]:
-    snapshot_dir.mkdir(parents=True, exist_ok=True)
-    snapshots = TypeAdapter(Snapshot)
-    for seed in positions:
-        for source in seed.urls:
-            url = str(source)
-            snapshot = await capture(url)
-            (snapshot_dir / f"{snapshot.id}.json").write_bytes(
-                snapshots.dump_json(snapshot)
-            )
-
-            if snapshot.rendered_html is None:
+    with captures.open(encoding="utf-8") as stream:
+        for line in stream:
+            page = CapturedPage.model_validate_json(line)
+            if page.markdown is None:
                 outcome = BrokenSnapshot(
-                    reason=(snapshot.error or "").strip()
-                    or "No rendered HTML captured."
+                    reason=(page.error or "").strip() or "No rendered HTML captured."
                 )
             else:
-                html = (await storage.read_artifact(snapshot.rendered_html)).decode()
-                markdown = markdownify(html, heading_style="ATX").strip()
-                status = snapshot.http_status or "not recorded"
+                status = page.http_status or "not recorded"
                 run = await extraction_agent.run(
-                    f"HTTP status: {status}\n\n{markdown}",
-                    deps=seed.position,
+                    f"HTTP status: {status}\n\n{page.markdown}",
+                    deps=page.position,
                     model=model,
                 )
                 outcome = run.output
 
             yield ExtractionResult(
-                position=seed.position,
-                url=url,
-                snapshot_id=snapshot.id,
+                model=model,
+                position=page.position,
+                url=page.url,
+                snapshot_id=page.snapshot_id,
                 outcome=outcome,
             )

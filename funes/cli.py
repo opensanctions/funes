@@ -6,8 +6,9 @@ from pathlib import Path
 
 from pravda import Pravda, Storage
 
+from funes.capture import capture_pages, load_positions
 from funes.config import load_config
-from funes.extract import extract_holders, load_positions
+from funes.extract import extract_holders
 
 
 def cli() -> None:
@@ -15,32 +16,41 @@ def cli() -> None:
         prog="funes", description="Extract public position holders."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    extract = commands.add_parser(
-        "extract-holders", help="Extract holders from the supplied source pages."
+    capture = commands.add_parser(
+        "capture", help="Freeze supplied pages for extraction."
     )
-    extract.add_argument(
+    capture.add_argument(
         "positions", type=Path, help="YAML list of positions and URLs."
     )
-    extract.add_argument(
-        "--capture-dir",
-        type=Path,
-        default=Path("storage/holder-extraction"),
-        help="Directory for snapshots and page artifacts (default: %(default)s).",
+    capture.add_argument(
+        "output_dir", type=Path, help="Directory for a new capture run."
     )
+    extract = commands.add_parser(
+        "extract-holders", help="Extract holders from previously captured pages."
+    )
+    extract.add_argument("captures", type=Path, help="Path to captures.jsonl.")
     args = parser.parse_args()
-    asyncio.run(run_extraction(args.positions, args.capture_dir))
-
-
-async def run_extraction(positions_path: Path, capture_dir: Path) -> None:
-    positions = load_positions(positions_path)
     config = load_config()
-    storage = Storage.from_url(str(capture_dir / "artifacts"))
-    pravda = Pravda(config.browser_ws_url, storage)
-    async for result in extract_holders(
-        positions,
-        capture=pravda.capture,
-        storage=storage,
-        snapshot_dir=capture_dir / "snapshots",
-        model=config.model,
-    ):
+    if args.command == "capture":
+        if not config.browser_ws_url:
+            parser.error("capture requires PRAVDA_BROWSER_WS_URL")
+        storage = Storage.from_url(str(args.output_dir / "artifacts"))
+        pravda = Pravda(config.browser_ws_url, storage)
+        manifest = asyncio.run(
+            capture_pages(
+                load_positions(args.positions),
+                capture=pravda.capture,
+                storage=storage,
+                output_dir=args.output_dir,
+            )
+        )
+        print(manifest)
+    else:
+        if not config.model:
+            parser.error("extract-holders requires MODEL")
+        asyncio.run(run_extraction(args.captures, config.model))
+
+
+async def run_extraction(captures: Path, model: str) -> None:
+    async for result in extract_holders(captures, model=model):
         print(result.model_dump_json(), flush=True)
