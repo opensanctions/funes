@@ -17,9 +17,9 @@ not pipeline input.
 
 ## Capture once
 
-Copy `.env.example` to `.env`. Capture needs only `PRAVDA_BROWSER_WS_URL`,
-a Playwright Chromium WebSocket endpoint compatible with Playwright 1.64.0
-(Pravda 0.9.0). It makes no model calls.
+Copy `.env.example` to `.env` and set `PRAVDA_BROWSER_WS_URL` to a Chromium
+WebSocket endpoint compatible with Playwright 1.64.0, which Pravda 0.10.0 pins.
+Capture makes no model calls.
 
 ```sh
 uv run --env-file .env funes capture datasets/positions.yaml storage/hio-50
@@ -28,9 +28,10 @@ uv run --env-file .env funes capture datasets/positions.yaml storage/hio-50
 The command prints the path to `storage/hio-50/captures.jsonl`. Each line
 pairs a position and URL with the snapshot ID, HTTP status, rendered page
 as Markdown, and any capture error. A missing render has `null` Markdown.
-The original Pravda snapshots are in `snapshots/<snapshot_id>.json` and
-refer to files in `artifacts/` under the same directory. Keep this directory
-private: archives can contain request and response data.
+Pravda snapshots are in `snapshots/<snapshot_id>.json` and reference rendered
+HTML and attached HAR request and response bodies in `artifacts/`. Keep the
+capture directory private: HAR request bodies can contain credentials or
+submitted form data.
 
 Capture refuses to overwrite an existing `captures.jsonl`. Use a new directory
 for a fresh run.

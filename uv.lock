@@ -613,7 +613,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "markdownify", specifier = ">=1.2.4" },
-    { name = "opensanctions-pravda", specifier = ">=0.9.0" },
+    { name = "opensanctions-pravda", specifier = ">=0.10.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=2.81.0,<3" },
     { name = "pyyaml", specifier = ">=6.0.4" },
@@ -1272,15 +1272,15 @@ wheels = [
 
 [[package]]
 name = "opensanctions-pravda"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fsspec", extra = ["gcs"] },
     { name = "playwright" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d6/62/3f55fd852bfb0bd840348da5d60013cfa8c032416e985e9220d58042e530/opensanctions_pravda-0.9.0.tar.gz", hash = "sha256:ebcad6a35257b4cd0103a1b2764197cff116b96d5f0673473624261119d5f7ce", size = 11646, upload-time = "2026-10-21T18:43:35.024Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8f/0f/d61e5a1fb71c4cd4225255b6d242984d84344078a11ae6de009b4df94c02/opensanctions_pravda-0.10.0.tar.gz", hash = "sha256:380d1080fefab6aa9014840ae9f8f80aafcf19267886786cf83b0ec1105d9f72", size = 11814, upload-time = "2026-12-13T16:45:36.422Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e8/fa/ee67dbb0b1169eb884050299b7aac15ba71aa3b02830fd0b14aa42b5d26a/opensanctions_pravda-0.9.0-py3-none-any.whl", hash = "sha256:8ea4da4464fe78c790007baef5176c9ada81273b448211a2cc3662668dd44c43", size = 14370, upload-time = "2026-10-21T18:43:33.472Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/9e/18e9b8334663a0a004a3701f31c1a44b5136f4df84c3321e745dccdaebef/opensanctions_pravda-0.10.0-py3-none-any.whl", hash = "sha256:c9b20a1d7b3e6900eea1c2f128641caa068cca95e10241f95fef2bb5302feb09", size = 14504, upload-time = "2026-12-13T16:45:35.443Z" },
 ]
 
 [[package]]

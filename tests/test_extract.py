@@ -30,10 +30,11 @@ def run_pipeline(tmp_path, capture, storage):
 
 
 @pytest.mark.parametrize(
-    ("status", "html", "expected_markdown", "tool", "args"),
+    ("status", "error", "html", "expected_markdown", "tool", "args"),
     [
         (
             200,
+            None,
             (
                 "<h1>Former Directors-General</h1><table><tr><th>Name</th><th>Since</th></tr>"
                 "<tr><td>Alex Example</td><td>2018</td></tr></table>"
@@ -42,8 +43,18 @@ def run_pipeline(tmp_path, capture, storage):
             "hit",
             {"holders": [{"name": "Alex Example", "start_date": "2018"}]},
         ),
+        pytest.param(
+            200,
+            "Page.wait_for_load_state: Timeout 15000ms exceeded.",
+            "<h1>Director-General</h1><p>Sam Example took office in 2024.</p>",
+            "# Director-General\n\nSam Example took office in 2024.",
+            "hit",
+            {"holders": [{"name": "Sam Example", "start_date": "2024"}]},
+            id="navigation-timeout-with-html",
+        ),
         (
             200,
+            None,
             "<h1>About the council</h1><p>The council's offices are open daily.</p>",
             "# About the council",
             "miss",
@@ -51,6 +62,7 @@ def run_pipeline(tmp_path, capture, storage):
         ),
         (
             404,
+            None,
             "<h1>Page not found</h1>",
             "# Page not found",
             "miss",
@@ -58,6 +70,7 @@ def run_pipeline(tmp_path, capture, storage):
         ),
         (
             200,
+            None,
             "<h1>Checking your browser</h1>",
             "# Checking your browser",
             "broken",
@@ -66,7 +79,7 @@ def run_pipeline(tmp_path, capture, storage):
     ],
 )
 def test_rendered_snapshot_is_saved_and_markdown_goes_to_agent(
-    tmp_path, status, html, expected_markdown, tool, args
+    tmp_path, status, error, html, expected_markdown, tool, args
 ):
     storage = Storage.from_url(str(tmp_path / "artifacts"))
     snapshot_id = uuid4()
@@ -81,9 +94,8 @@ def test_rendered_snapshot_is_saved_and_markdown_goes_to_agent(
             final_url="https://example.org/leadership",
             captured_at=datetime(2026, 12, 1, tzinfo=UTC),
             http_status=status,
-            error=None,
+            error=error,
             rendered_html=await storage.put_artifact(html.encode(), "html", url),
-            screenshot=await storage.put_artifact(b"image", "png", url),
             http_archive=archive,
         )
 
@@ -116,8 +128,12 @@ def test_rendered_snapshot_is_saved_and_markdown_goes_to_agent(
     assert snapshot["final_url"] == "https://example.org/leadership"
     assert snapshot["http_status"] == status
     assert snapshot["captured_at"] == "2026-12-01T00:00:00Z"
+    assert snapshot["error"] == error
     assert snapshot["http_archive"] == archive
-    assert snapshot["rendered_html"] and snapshot["screenshot"]
+    assert (
+        asyncio.run(storage.read_artifact(snapshot["rendered_html"])) == html.encode()
+    )
+    assert json.loads((tmp_path / "captures.jsonl").read_text())["error"] == error
     expected_outcome = {"kind": tool, **args}
     if tool == "hit":
         expected_outcome["holders"] = [dict(args["holders"][0], end_date=None)]
@@ -137,7 +153,6 @@ def test_failed_capture_is_saved_without_calling_the_agent(tmp_path):
             http_status=None,
             error="Capture timed out",
             rendered_html=None,
-            screenshot=None,
             http_archive=None,
         )
 
@@ -192,7 +207,6 @@ def test_manifest_can_be_replayed_without_recapture_after_interruption(tmp_path)
             rendered_html=await storage.put_artifact(
                 b"<h1>Commission</h1>", "html", url
             ),
-            screenshot=None,
             http_archive=None,
         )
 
