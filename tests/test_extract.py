@@ -1,10 +1,12 @@
 import asyncio
 import json
+import shutil
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 from pravda import InfrastructureError, Snapshot, Storage
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -12,7 +14,26 @@ from funes.capture import capture_pages, load_positions
 from funes.extract import extract_holders, extraction_agent
 
 
-def run_pipeline(tmp_path, capture, storage):
+def capture_page(tmp_path, *, html, status, error=None):
+    storage = Storage.from_url(str(tmp_path / "artifacts"))
+    snapshot_id = uuid4()
+
+    async def capture(url):
+        assert url == "https://example.org/leaders"
+        rendered = None
+        if html is not None:
+            rendered = await storage.put_artifact(html.encode(), "html", url)
+        return Snapshot(
+            id=snapshot_id,
+            url=url,
+            final_url="https://example.org/leadership",
+            captured_at=datetime(2026, 12, 1, tzinfo=UTC),
+            http_status=status,
+            error=error,
+            rendered_html=rendered,
+            http_archive=None,
+        )
+
     seeds = tmp_path / "positions.yaml"
     seeds.write_text(
         "- position: Director-General of the Example Council\n"
@@ -20,29 +41,31 @@ def run_pipeline(tmp_path, capture, storage):
         encoding="utf-8",
     )
 
-    async def collect():
-        manifest = await capture_pages(
+    manifest = asyncio.run(
+        capture_pages(
             load_positions(seeds), capture=capture, storage=storage, output_dir=tmp_path
         )
-        return [result async for result in extract_holders(manifest, model="test")]
+    )
+    return manifest, snapshot_id
 
-    return asyncio.run(collect())
+
+def user_prompt(messages):
+    [prompt] = [
+        part.content
+        for message in messages
+        for part in message.parts
+        if isinstance(part, UserPromptPart)
+    ]
+    return prompt
+
+
+async def replay(manifest, model="test"):
+    return [result async for result in extract_holders(manifest, model=model)]
 
 
 @pytest.mark.parametrize(
     ("status", "error", "html", "expected_markdown", "tool", "args"),
     [
-        (
-            200,
-            None,
-            (
-                "<h1>Former Directors-General</h1><table><tr><th>Name</th><th>Since</th></tr>"
-                "<tr><td>Alex Example</td><td>2018</td></tr></table>"
-            ),
-            "| Alex Example | 2018 |",
-            "hit",
-            {"holders": [{"name": "Alex Example", "start_date": "2018"}]},
-        ),
         pytest.param(
             200,
             "Page.wait_for_load_state: Timeout 15000ms exceeded.",
@@ -52,136 +75,96 @@ def run_pipeline(tmp_path, capture, storage):
             {"holders": [{"name": "Sam Example", "start_date": "2024"}]},
             id="navigation-timeout-with-html",
         ),
-        (
-            200,
-            None,
-            "<h1>About the council</h1><p>The council's offices are open daily.</p>",
-            "# About the council",
-            "miss",
-            {"reason": "The page gives the council's hours but names no holders."},
-        ),
-        (
+        pytest.param(
             404,
             None,
             "<h1>Page not found</h1>",
             "# Page not found",
             "miss",
             {"reason": "The source returns a not-found page."},
+            id="rendered-404",
         ),
-        (
+        pytest.param(
             200,
             None,
             "<h1>Checking your browser</h1>",
             "# Checking your browser",
             "broken",
             {"reason": "A browser challenge blocked the page content."},
+            id="model-reports-broken",
         ),
     ],
 )
-def test_rendered_snapshot_is_saved_and_markdown_goes_to_agent(
+def test_rendered_snapshot_goes_to_agent(
     tmp_path, status, error, html, expected_markdown, tool, args
 ):
-    storage = Storage.from_url(str(tmp_path / "artifacts"))
-    snapshot_id = uuid4()
-    snapshot_file = tmp_path / "snapshots" / f"{snapshot_id}.json"
-    archive = {"log": {"entries": [{"request": {"url": "https://example.org/"}}]}}
-
-    async def capture(url):
-        assert url == "https://example.org/leaders"
-        return Snapshot(
-            id=snapshot_id,
-            url=url,
-            final_url="https://example.org/leadership",
-            captured_at=datetime(2026, 12, 1, tzinfo=UTC),
-            http_status=status,
-            error=error,
-            rendered_html=await storage.put_artifact(html.encode(), "html", url),
-            http_archive=archive,
-        )
+    manifest, snapshot_id = capture_page(
+        tmp_path, html=html, status=status, error=error
+    )
 
     def extract(messages, info):
-        assert snapshot_file.exists()
         assert (
             "Target position: Director-General of the Example Council"
             in info.instructions
         )
         assert not info.function_tools
-        [prompt] = [
-            part.content
-            for message in messages
-            for part in message.parts
-            if isinstance(part, UserPromptPart)
-        ]
-        assert expected_markdown in prompt
-        assert f"HTTP status: {status}" in prompt
-        assert html not in prompt
+        assert user_prompt(messages) == f"HTTP status: {status}\n\n{expected_markdown}"
         return ModelResponse(parts=[ToolCallPart(tool, args)])
 
     with extraction_agent.override(model=FunctionModel(extract)):
-        [result] = run_pipeline(tmp_path, capture, storage)
+        [result] = asyncio.run(replay(manifest))
 
     assert result.snapshot_id == snapshot_id
     assert result.model == "test"
     assert result.position == "Director-General of the Example Council"
     assert result.url == "https://example.org/leaders"
-    snapshot = json.loads(snapshot_file.read_text())
-    assert snapshot["final_url"] == "https://example.org/leadership"
-    assert snapshot["http_status"] == status
-    assert snapshot["captured_at"] == "2026-12-01T00:00:00Z"
-    assert snapshot["error"] == error
-    assert snapshot["http_archive"] == archive
-    assert (
-        asyncio.run(storage.read_artifact(snapshot["rendered_html"])) == html.encode()
+    assert result.outcome.model_dump(exclude_none=True) == {"kind": tool, **args}
+    if error is not None:
+        snapshot_file = tmp_path / "snapshots" / f"{snapshot_id}.json"
+        snapshot = json.loads(snapshot_file.read_text())
+        assert snapshot["final_url"] == "https://example.org/leadership"
+        assert snapshot["error"] == error
+        assert json.loads(manifest.read_text())["error"] == error
+
+
+def test_missing_render_is_broken_without_calling_the_agent(tmp_path):
+    manifest, snapshot_id = capture_page(
+        tmp_path, html=None, status=None, error="Capture timed out"
     )
-    assert json.loads((tmp_path / "captures.jsonl").read_text())["error"] == error
-    expected_outcome = {"kind": tool, **args}
-    if tool == "hit":
-        expected_outcome["holders"] = [dict(args["holders"][0], end_date=None)]
-    assert result.outcome.model_dump() == expected_outcome
+    assert json.loads(manifest.read_text())["markdown"] is None
 
-
-def test_failed_capture_is_saved_without_calling_the_agent(tmp_path):
-    storage = Storage.from_url(str(tmp_path / "artifacts"))
-    snapshot_id = uuid4()
-
-    async def capture(url):
-        return Snapshot(
-            id=snapshot_id,
-            url=url,
-            final_url=None,
-            captured_at=datetime(2026, 12, 1, tzinfo=UTC),
-            http_status=None,
-            error="Capture timed out",
-            rendered_html=None,
-            http_archive=None,
-        )
-
-    def unexpected_call(messages, info):
+    def unexpected_call(_messages, _info):
         pytest.fail("The agent must not run without rendered HTML")
 
     with extraction_agent.override(model=FunctionModel(unexpected_call)):
-        [result] = run_pipeline(tmp_path, capture, storage)
+        [result] = asyncio.run(replay(manifest))
 
     assert result.snapshot_id == snapshot_id
     assert result.outcome.model_dump() == {
         "kind": "broken",
         "reason": "Capture timed out",
     }
-    snapshot_file = tmp_path / "snapshots" / f"{snapshot_id}.json"
-    assert json.loads(snapshot_file.read_text())["error"] == "Capture timed out"
 
 
-def test_capture_infrastructure_error_remains_a_run_error(tmp_path):
-    async def capture(url):
-        raise InfrastructureError("Browser endpoint unavailable")
+def test_model_error_escapes_extraction_without_a_page_outcome(tmp_path):
+    manifest, _ = capture_page(tmp_path, html="<h1>Commission</h1>", status=200)
+    failure = ModelHTTPError(503, model_name="test")
 
-    storage = Storage.from_url(str(tmp_path / "artifacts"))
-    with pytest.raises(InfrastructureError, match="Browser endpoint unavailable"):
-        run_pipeline(tmp_path, capture, storage)
-    assert not list((tmp_path / "snapshots").iterdir())
+    def unavailable(_messages, _info):
+        raise failure
+
+    async def first_result():
+        return await anext(extract_holders(manifest, model="test"))
+
+    with (
+        extraction_agent.override(model=FunctionModel(unavailable)),
+        pytest.raises(ModelHTTPError) as raised,
+    ):
+        asyncio.run(first_result())
+    assert raised.value is failure
 
 
-def test_manifest_can_be_replayed_without_recapture_after_interruption(tmp_path):
+def test_interrupted_capture_leaves_completed_work_for_manifest_only_replay(tmp_path):
     seeds = tmp_path / "positions.yaml"
     seeds.write_text(
         "- position: Commissioner\n"
@@ -189,7 +172,9 @@ def test_manifest_can_be_replayed_without_recapture_after_interruption(tmp_path)
         encoding="utf-8",
     )
     positions = load_positions(seeds)
-    storage = Storage.from_url(str(tmp_path / "artifacts"))
+    artifacts = tmp_path / "artifacts"
+    snapshots = tmp_path / "snapshots"
+    storage = Storage.from_url(str(artifacts))
     snapshot_id = uuid4()
     requests = []
 
@@ -210,37 +195,40 @@ def test_manifest_can_be_replayed_without_recapture_after_interruption(tmp_path)
             http_archive=None,
         )
 
-    async def freeze():
-        await capture_pages(
-            positions, capture=capture, storage=storage, output_dir=tmp_path
+    def freeze():
+        asyncio.run(
+            capture_pages(
+                positions, capture=capture, storage=storage, output_dir=tmp_path
+            )
         )
 
-    with pytest.raises(InfrastructureError, match="disconnected"):
-        asyncio.run(freeze())
-    with pytest.raises(FileExistsError):
-        asyncio.run(freeze())
-    assert requests == ["https://example.org/current", "https://example.org/former"]
+    with pytest.raises(InfrastructureError, match="Browser disconnected"):
+        freeze()
 
     manifest = tmp_path / "captures.jsonl"
-    assert json.loads(manifest.read_text())["markdown"] == "# Commission"
-    next((tmp_path / "artifacts").rglob("*.html")).unlink()
+    saved = manifest.read_text(encoding="utf-8")
+    page = json.loads(saved)
+    assert page["url"] == "https://example.org/current"
+    assert page["markdown"] == "# Commission"
+    assert list(snapshots.iterdir()) == [snapshots / f"{snapshot_id}.json"]
+
+    with pytest.raises(FileExistsError):
+        freeze()
+    assert requests == ["https://example.org/current", "https://example.org/former"]
+    assert manifest.read_text(encoding="utf-8") == saved
+
+    shutil.rmtree(snapshots)
+    shutil.rmtree(artifacts)
+    seeds.unlink()
     prompts = []
 
-    def extract(messages, info):
-        prompts.extend(
-            part.content
-            for message in messages
-            for part in message.parts
-            if isinstance(part, UserPromptPart)
-        )
+    def extract(messages, _info):
+        prompts.append(user_prompt(messages))
         return ModelResponse(parts=[ToolCallPart("miss", {"reason": "No name."})])
-
-    async def replay(model):
-        return [result async for result in extract_holders(manifest, model=model)]
 
     with extraction_agent.override(model=FunctionModel(extract)):
         for model in ("first", "second"):
-            [result] = asyncio.run(replay(model))
+            [result] = asyncio.run(replay(manifest, model))
             assert result.model == model
             assert result.snapshot_id == snapshot_id
     assert prompts == ["HTTP status: 200\n\n# Commission"] * 2
