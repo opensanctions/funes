@@ -49,7 +49,11 @@ uv run --env-file .env funes extract-holders storage/hio-50/captures.jsonl > sto
 Each JSONL result identifies the configured model, position, URL and snapshot,
 with one outcome:
 
-- `hit`: the names and any tenure dates the page supports.
+- `hit`: a `tenures` list with one entry per term the page identifies, even
+  for consecutive terms held by the same person. Each entry has a `name`,
+  `start_date`, `end_date` and `status`. Dates preserve the source's precision.
+  Status (`former`, `current` or `future`) is relative to the source, not today.
+  Unknown dates and status are `null`; missing dates never exclude a holder.
 - `miss`: the page provides no evidence of a holder, or the source is unavailable
   (for example, a not-found page or a required login).
 - `broken`: the captured page is unusable, and a fresh capture might help.

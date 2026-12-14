@@ -72,8 +72,30 @@ async def replay(manifest, model="test"):
             "<h1>Director-General</h1><p>Sam Example took office in 2024.</p>",
             "# Director-General\n\nSam Example took office in 2024.",
             "hit",
-            {"holders": [{"name": "Sam Example", "start_date": "2024"}]},
+            {"tenures": [{"name": "Sam Example", "start_date": "2024"}]},
             id="navigation-timeout-with-html",
+        ),
+        pytest.param(
+            200,
+            None,
+            "<p>Sam Example served in 2020–2024 and is now serving a second term. "
+            "Alex Example will succeed Sam.</p>",
+            "Sam Example served in 2020–2024 and is now serving a second term. "
+            "Alex Example will succeed Sam.",
+            "hit",
+            {
+                "tenures": [
+                    {
+                        "name": "Sam Example",
+                        "start_date": "2020",
+                        "end_date": "2024",
+                        "status": "former",
+                    },
+                    {"name": "Sam Example", "status": "current"},
+                    {"name": "Alex Example", "status": "future"},
+                ]
+            },
+            id="separate-terms-and-undated-successor",
         ),
         pytest.param(
             404,
