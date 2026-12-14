@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from pravda import InfrastructureError, Snapshot, Storage
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -72,7 +72,15 @@ async def replay(manifest, model="test"):
             "<h1>Director-General</h1><p>Sam Example took office in 2024.</p>",
             "# Director-General\n\nSam Example took office in 2024.",
             "hit",
-            {"tenures": [{"name": "Sam Example", "start_date": "2024"}]},
+            {
+                "tenures": [
+                    {
+                        "name": "Sam Example",
+                        "start_date": "2024",
+                        "evidence": ["Sam Example took office in 2024."],
+                    }
+                ]
+            },
             id="navigation-timeout-with-html",
         ),
         pytest.param(
@@ -90,9 +98,20 @@ async def replay(manifest, model="test"):
                         "start_date": "2020",
                         "end_date": "2024",
                         "status": "former",
+                        "evidence": ["Sam Example served in 2020–2024"],
                     },
-                    {"name": "Sam Example", "status": "current"},
-                    {"name": "Alex Example", "status": "future"},
+                    {
+                        "name": "Sam Example",
+                        "status": "current",
+                        "evidence": [
+                            "Sam Example served in 2020–2024 and is now serving a second term."
+                        ],
+                    },
+                    {
+                        "name": "Alex Example",
+                        "status": "future",
+                        "evidence": ["Alex Example will succeed Sam."],
+                    },
                 ]
             },
             id="separate-terms-and-undated-successor",
@@ -147,6 +166,65 @@ def test_rendered_snapshot_goes_to_agent(
         assert snapshot["final_url"] == "https://example.org/leadership"
         assert snapshot["error"] == error
         assert json.loads(manifest.read_text())["error"] == error
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"evidence": ["Sam Example served from 2020 to 2024."]},
+        {"name": "Alex Example"},
+        {"start_date": "2018"},
+        {"end_date": "2019"},
+    ],
+)
+def test_corrects_unsupported_tenure_even_if_values_occur_elsewhere(tmp_path, invalid):
+    manifest, _ = capture_page(
+        tmp_path,
+        status=200,
+        html=(
+            "<h2>Sam Example</h2><p>She served from 2020 to 2024.</p>"
+            "<p>Alex Example served from 2018 to 2019.</p>"
+        ),
+    )
+    sam = {
+        "name": "Sam Example",
+        "start_date": "2020",
+        "end_date": "2024",
+        "evidence": ["## Sam Example", "She served from 2020 to 2024."],
+    }
+    alex = {
+        "name": "Alex Example",
+        "start_date": "2018",
+        "end_date": "2019",
+        "evidence": ["Alex Example served from 2018 to 2019."],
+    }
+    answers = iter([sam | invalid, sam])
+
+    def extract(_messages, _info):
+        return ModelResponse(
+            parts=[ToolCallPart("hit", {"tenures": [next(answers), alex]})]
+        )
+
+    with extraction_agent.override(model=FunctionModel(extract)):
+        [result] = asyncio.run(replay(manifest))
+    assert result.outcome.model_dump(exclude_none=True)["tenures"] == [sam, alex]
+
+
+def test_persistent_evidence_failure_is_not_a_page_outcome(tmp_path):
+    manifest, _ = capture_page(tmp_path, status=200, html="<p>Sam Example</p>")
+
+    def extract(_messages, _info):
+        tenure = {
+            "name": "Sam Example",
+            "evidence": ["Sam Example", "HTTP status: 200"],
+        }
+        return ModelResponse(parts=[ToolCallPart("hit", {"tenures": [tenure]})])
+
+    with (
+        extraction_agent.override(model=FunctionModel(extract)),
+        pytest.raises(UnexpectedModelBehavior),
+    ):
+        asyncio.run(replay(manifest))
 
 
 def test_missing_render_is_broken_without_calling_the_agent(tmp_path):
