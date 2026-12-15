@@ -11,7 +11,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
 from funes.capture import capture_pages, load_positions
-from funes.extract import extract_holders, extraction_agent
+from funes.extract import extract_evidence, extraction_agent
 
 
 def capture_page(tmp_path, *, html, status, error=None):
@@ -60,7 +60,7 @@ def user_prompt(messages):
 
 
 async def replay(manifest, model="test"):
-    return [result async for result in extract_holders(manifest, model=model)]
+    return [result async for result in extract_evidence(manifest, model=model)]
 
 
 @pytest.mark.parametrize(
@@ -72,49 +72,33 @@ async def replay(manifest, model="test"):
             "<h1>Director-General</h1><p>Sam Example took office in 2024.</p>",
             "# Director-General\n\nSam Example took office in 2024.",
             "hit",
-            {
-                "tenures": [
-                    {
-                        "name": "Sam Example",
-                        "start_date": "2024",
-                        "evidence": ["Sam Example took office in 2024."],
-                    }
-                ]
-            },
+            {"quotations": ["Sam Example took office in 2024."]},
             id="navigation-timeout-with-html",
         ),
         pytest.param(
             200,
             None,
-            "<p>Sam Example served in 2020–2024 and is now serving a second term. "
-            "Alex Example will succeed Sam.</p>",
-            "Sam Example served in 2020–2024 and is now serving a second term. "
-            "Alex Example will succeed Sam.",
+            "<p>Alex Example succeeded Sam Example as Director-General.</p>"
+            "<p>His second mandate began the following September.</p>",
+            "Alex Example succeeded Sam Example as Director-General.\n\n"
+            "His second mandate began the following September.",
             "hit",
             {
-                "tenures": [
-                    {
-                        "name": "Sam Example",
-                        "start_date": "2020",
-                        "end_date": "2024",
-                        "status": "former",
-                        "evidence": ["Sam Example served in 2020–2024"],
-                    },
-                    {
-                        "name": "Sam Example",
-                        "status": "current",
-                        "evidence": [
-                            "Sam Example served in 2020–2024 and is now serving a second term."
-                        ],
-                    },
-                    {
-                        "name": "Alex Example",
-                        "status": "future",
-                        "evidence": ["Alex Example will succeed Sam."],
-                    },
+                "quotations": [
+                    "Alex Example succeeded Sam Example as Director-General.",
+                    "His second mandate began the following September.",
                 ]
             },
-            id="separate-terms-and-undated-successor",
+            id="shared-passage-and-unresolved-reference",
+        ),
+        pytest.param(
+            200,
+            None,
+            "<h2>Director-General</h2><p>She left office the following year.</p>",
+            "## Director-General\n\nShe left office the following year.",
+            "hit",
+            {"quotations": ["She left office the following year."]},
+            id="no-explicit-name-or-date",
         ),
         pytest.param(
             404,
@@ -170,55 +154,31 @@ def test_rendered_snapshot_goes_to_agent(
 
 @pytest.mark.parametrize(
     "invalid",
-    [
-        {"evidence": ["Sam Example served from 2020 to 2024."]},
-        {"name": "Alex Example"},
-        {"start_date": "2018"},
-        {"end_date": "2019"},
-    ],
+    ["Sam Example served from 2020 to 2024.", "She served from 2020 to 2024. "],
 )
-def test_corrects_unsupported_tenure_even_if_values_occur_elsewhere(tmp_path, invalid):
+def test_retries_nonverbatim_passage(tmp_path, invalid):
     manifest, _ = capture_page(
         tmp_path,
         status=200,
-        html=(
-            "<h2>Sam Example</h2><p>She served from 2020 to 2024.</p>"
-            "<p>Alex Example served from 2018 to 2019.</p>"
-        ),
+        html="<h2>Sam Example</h2><p>She served from 2020 to 2024.</p>",
     )
-    sam = {
-        "name": "Sam Example",
-        "start_date": "2020",
-        "end_date": "2024",
-        "evidence": ["## Sam Example", "She served from 2020 to 2024."],
-    }
-    alex = {
-        "name": "Alex Example",
-        "start_date": "2018",
-        "end_date": "2019",
-        "evidence": ["Alex Example served from 2018 to 2019."],
-    }
-    answers = iter([sam | invalid, sam])
+    passages = ["## Sam Example", "She served from 2020 to 2024."]
+    answers = iter([[invalid], passages])
 
     def extract(_messages, _info):
-        return ModelResponse(
-            parts=[ToolCallPart("hit", {"tenures": [next(answers), alex]})]
-        )
+        return ModelResponse(parts=[ToolCallPart("hit", {"quotations": next(answers)})])
 
     with extraction_agent.override(model=FunctionModel(extract)):
         [result] = asyncio.run(replay(manifest))
-    assert result.outcome.model_dump(exclude_none=True)["tenures"] == [sam, alex]
+    assert result.outcome.quotations == passages
 
 
 def test_persistent_evidence_failure_is_not_a_page_outcome(tmp_path):
     manifest, _ = capture_page(tmp_path, status=200, html="<p>Sam Example</p>")
 
     def extract(_messages, _info):
-        tenure = {
-            "name": "Sam Example",
-            "evidence": ["Sam Example", "HTTP status: 200"],
-        }
-        return ModelResponse(parts=[ToolCallPart("hit", {"tenures": [tenure]})])
+        args = {"quotations": ["Sam Example", "HTTP status: 200"]}
+        return ModelResponse(parts=[ToolCallPart("hit", args)])
 
     with (
         extraction_agent.override(model=FunctionModel(extract)),
@@ -254,7 +214,7 @@ def test_model_error_escapes_extraction_without_a_page_outcome(tmp_path):
         raise failure
 
     async def first_result():
-        return await anext(extract_holders(manifest, model="test"))
+        return await anext(extract_evidence(manifest, model="test"))
 
     with (
         extraction_agent.override(model=FunctionModel(unavailable)),
@@ -324,7 +284,9 @@ def test_interrupted_capture_leaves_completed_work_for_manifest_only_replay(tmp_
 
     def extract(messages, _info):
         prompts.append(user_prompt(messages))
-        return ModelResponse(parts=[ToolCallPart("miss", {"reason": "No name."})])
+        return ModelResponse(
+            parts=[ToolCallPart("miss", {"reason": "No relevant passages."})]
+        )
 
     with extraction_agent.override(model=FunctionModel(extract)):
         for model in ("first", "second"):

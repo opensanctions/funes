@@ -8,12 +8,12 @@ from pravda import Pravda, Storage
 
 from funes.capture import capture_pages, load_positions
 from funes.config import load_config
-from funes.extract import extract_holders
+from funes.extract import extract_evidence
 
 
 def cli() -> None:
     parser = ArgumentParser(
-        prog="funes", description="Extract public position holders."
+        prog="funes", description="Collect evidence about public position holders."
     )
     commands = parser.add_subparsers(dest="command", required=True)
     capture = commands.add_parser(
@@ -26,7 +26,7 @@ def cli() -> None:
         "output_dir", type=Path, help="Directory for a new capture run."
     )
     extract = commands.add_parser(
-        "extract-holders", help="Extract holders from previously captured pages."
+        "extract-evidence", help="Extract verbatim passages from captured pages."
     )
     extract.add_argument("captures", type=Path, help="Path to captures.jsonl.")
     args = parser.parse_args()
@@ -47,10 +47,10 @@ def cli() -> None:
         print(manifest)
     else:
         if not config.model:
-            parser.error("extract-holders requires MODEL")
+            parser.error("extract-evidence requires MODEL")
         asyncio.run(run_extraction(args.captures, config.model))
 
 
 async def run_extraction(captures: Path, model: str) -> None:
-    async for result in extract_holders(captures, model=model):
+    async for result in extract_evidence(captures, model=model):
         print(result.model_dump_json(), flush=True)

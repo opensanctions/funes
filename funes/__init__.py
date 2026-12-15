@@ -1,1 +1,1 @@
-"""Funes: extract holders of public positions from supplied sources."""
+"""Funes: collect evidence about holders of public positions from supplied sources."""

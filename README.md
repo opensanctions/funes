@@ -1,7 +1,8 @@
 # Funes
 
-Funes extracts who held a named public position from supplied source pages.
-It does not search for positions or sources.
+Funes collects verbatim passages about who held a named public position and
+when. It does not search for sources, group quotations by person or reconstruct
+tenures.
 
 The curated list, [`datasets/positions.yaml`](datasets/positions.yaml), pairs
 38 positions with 50 distinct URLs. The first four positions retain the original
@@ -36,36 +37,42 @@ submitted form data.
 Capture refuses to overwrite an existing `captures.jsonl`. Use a new directory
 for a fresh run.
 
-## Extract from saved pages
+## Extract evidence from saved pages
 
 Set `MODEL` and its provider credentials in `.env`. Extraction reads only the
 JSONL file, not the browser, original URLs or snapshot archives. To compare
 models, reuse that file and redirect each run to a different results file.
 
 ```sh
-uv run --env-file .env funes extract-holders storage/hio-50/captures.jsonl > storage/hio-50/holders.jsonl
+uv run --env-file .env funes extract-evidence storage/hio-50/captures.jsonl > storage/hio-50/evidence.jsonl
 ```
 
 Each JSONL result identifies the configured model, position, URL and snapshot,
 with one outcome:
 
-- `hit`: a `tenures` list at the page's level of detail. Separate periods of
-  service get separate entries, including explicitly dated reappointments and
-  re-elections. If the page gives only an overall period for consecutive terms,
-  keep that period together. Each entry has a `name`, `start_date`, `end_date`,
-  `status` and a nonempty `evidence` list of quotations. Date ranges are split
-  into their endpoints.
-  Status (`former`, `current` or `future`) is relative to the source, not today.
-  Unknown dates and status are `null`; missing dates never exclude a holder.
-- `miss`: the page provides no evidence of a holder, or the source is unavailable
-  (for example, a not-found page or a required login).
+- `hit`: a nonempty `quotations` list of passages relevant to the position.
+- `miss`: no relevant evidence, or the source is unavailable (for example,
+  a not-found page or a required login).
 - `broken`: the captured page is unusable, and a fresh capture might help.
 
-Funes checks that each quotation occurs verbatim in the frozen Markdown and
-that the name and each supplied date occur in that tenure's quotations. They
-can appear in different passages, for example a heading and a paragraph. These
-checks verify text, not its interpretation. The agent gets one retry for invalid
-output; a persistent failure stops extraction rather than producing a `miss`.
+A passage can concern several people or require more context. For example,
+a page could yield this `outcome`:
+
+```json
+{
+  "kind": "hit",
+  "quotations": [
+    "Alex Example succeeded Sam Example as Director-General.",
+    "His second mandate began the following September."
+  ]
+}
+```
+
+Funes checks that each quotation occurs verbatim as a contiguous substring of
+that snapshot's Markdown. It does not check relevance or completeness. The
+`snapshot_id` links the passages back to the full page in `captures.jsonl`.
+The agent gets one retry for invalid output; a persistent failure stops
+extraction rather than producing a `miss`.
 
 Missing renders are `broken` without a model call. Infrastructure and model
 errors stop the command rather than being reported as page outcomes. Both
