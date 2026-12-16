@@ -152,9 +152,34 @@ def test_rendered_snapshot_goes_to_agent(
         assert json.loads(manifest.read_text())["error"] == error
 
 
+def test_restores_unique_whitespace_match_from_markdown_without_retry(tmp_path):
+    manifest, _ = capture_page(
+        tmp_path,
+        status=200,
+        html="<h2>Sam Example</h2><p>Appointed&nbsp;in 2020.</p><p>Director.</p>",
+    )
+    answers = iter([["  ## Sam Example Appointed in\t2020. ", "Director."]])
+
+    def extract(_messages, _info):
+        return ModelResponse(parts=[ToolCallPart("hit", {"quotations": next(answers)})])
+
+    with extraction_agent.override(model=FunctionModel(extract)):
+        [result] = asyncio.run(replay(manifest))
+    assert result.outcome.quotations == [
+        "## Sam Example\n\nAppointed\xa0in 2020.",
+        "Director.",
+    ]
+
+
 @pytest.mark.parametrize(
     "invalid",
-    ["Sam Example served from 2020 to 2024.", "She served from 2020 to 2024. "],
+    [
+        "Sam Example served from 2020 to 2024.",
+        "She  served from 2020 to 2025.",
+        "She  served from 2020 to 2024!",
+        "She  served from 2020 to 202",
+        "She  served from 20 20 to 2024.",
+    ],
 )
 def test_retries_nonverbatim_passage(tmp_path, invalid):
     manifest, _ = capture_page(
@@ -171,6 +196,20 @@ def test_retries_nonverbatim_passage(tmp_path, invalid):
     with extraction_agent.override(model=FunctionModel(extract)):
         [result] = asyncio.run(replay(manifest))
     assert result.outcome.quotations == passages
+
+
+def test_retries_ambiguous_whitespace_but_accepts_repeated_exact_quote(tmp_path):
+    manifest, _ = capture_page(tmp_path, status=200, html="<p>Sam Sam Sam</p>")
+    answers = iter(["Sam  Sam", "Sam Sam"])
+
+    def extract(_messages, _info):
+        args = {"quotations": [next(answers)]}
+        return ModelResponse(parts=[ToolCallPart("hit", args)])
+
+    with extraction_agent.override(model=FunctionModel(extract)):
+        [result] = asyncio.run(replay(manifest))
+    assert result.outcome.quotations == ["Sam Sam"]
+    assert list(answers) == []
 
 
 def test_persistent_evidence_failure_is_not_a_page_outcome(tmp_path):

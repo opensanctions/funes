@@ -68,11 +68,16 @@ a page could yield this `outcome`:
 }
 ```
 
-Funes checks that each quotation occurs verbatim as a contiguous substring of
-that snapshot's Markdown. It does not check relevance or completeness. The
-`snapshot_id` links the passages back to the full page in `captures.jsonl`.
-The agent gets one retry for invalid output; a persistent failure stops
-extraction rather than producing a `miss`.
+Funes stores only contiguous passages from the snapshot's Markdown. Exact
+quotations pass unchanged. If only whitespace differs, Funes accepts a match
+only when the same sequence of whole, whitespace-delimited tokens occurs once.
+It stores the original Markdown, not the model's spacing. The agent gets one
+retry for invalid output; a persistent failure stops extraction rather than
+producing a `miss`.
+
+The extractor is asked to quote visible datelines for relative dates such as
+“today”. Funes does not parse publication metadata or check completeness.
+The `snapshot_id` links the passages back to the full page in `captures.jsonl`.
 
 Missing renders are `broken` without a model call. Infrastructure and model
 errors stop the command rather than being reported as page outcomes. Both
@@ -93,7 +98,10 @@ It cannot read the full snapshots, fetch new pages or see extractor identities.
 
 Each tenure has a `holder`, `start_date` and `end_date`. Each known field has a
 `value` and a list of passage IDs in `evidence`. Dates use `YYYY`, `YYYY-MM` or
-`YYYY-MM-DD`; unknown dates are `null`. Follow passage IDs through the result's
-`evidence`, then `source_id` through `sources` to the snapshot UUID. Funes
-checks that citations refer to supplied passages, not whether those passages
-establish the claims.
+`YYYY-MM-DD`. The agent is asked for dates of service, not dates of decisions
+or announcements. An election date alone leaves `start_date` as `null`, even
+if the election year is known.
+
+Follow passage IDs through the result's `evidence`, then `source_id` through
+`sources` to the snapshot UUID. Funes checks that citations refer to supplied
+passages, not whether those passages establish the claims.

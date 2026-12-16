@@ -1,5 +1,6 @@
 """Extract evidence about one named position at a time from saved pages."""
 
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Literal
@@ -57,6 +58,8 @@ knowledge or follow links.
   and succession. Include relevant headings, table headers and roster entries.
 - A passage need not stand alone. Keep evidence even when it uses a pronoun or
   relative date, such as “His second mandate began the following September.”
+- For relative dates like “today” or “last Friday”, also quote the visible
+  publication date or other passage that anchors the date, if available.
 - Skip unrelated positions and page boilerplate.
 
 ## How to quote
@@ -82,6 +85,20 @@ def target_position(ctx: RunContext[CapturedPage]) -> str:
     return f"Target position: {ctx.deps.position}"
 
 
+def _source_passage(markdown: str, quote: str) -> str | None:
+    """Keep exact quotes; repair whitespace only for a unique whole-token match."""
+    if quote in markdown:
+        return quote
+
+    tokens = r"\s+".join(map(re.escape, quote.split()))
+    pattern = re.compile(rf"(?<!\S){tokens}(?!\S)")
+    match = pattern.search(markdown)
+    # Start just after the first start so overlapping occurrences count too.
+    if match is None or pattern.search(markdown, match.start() + 1):
+        return None
+    return match.group()
+
+
 @extraction_agent.output_validator
 def validate_evidence(
     ctx: RunContext[CapturedPage], outcome: Hit | Miss | BrokenSnapshot
@@ -91,14 +108,17 @@ def validate_evidence(
 
     markdown = ctx.deps.markdown
     assert markdown is not None
-    errors = [
-        f"quotations[{i}] is not verbatim Markdown"
-        for i, quote in enumerate(outcome.quotations)
-        if quote not in markdown
-    ]
+    quotations = []
+    errors = []
+    for i, quote in enumerate(outcome.quotations):
+        passage = _source_passage(markdown, quote)
+        if passage is None:
+            errors.append(f"quotations[{i}] is not verbatim Markdown")
+        else:
+            quotations.append(passage)
     if errors:
         raise ModelRetry("\n".join(errors))
-    return outcome
+    return Hit(quotations=quotations)
 
 
 async def extract_evidence(
