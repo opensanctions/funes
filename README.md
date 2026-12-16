@@ -98,9 +98,9 @@ It cannot read the full snapshots, fetch new pages or see extractor identities.
 
 Each tenure has a `holder`, `start_date` and `end_date`. Each known field has a
 `value` and a list of passage IDs in `evidence`. Dates use `YYYY`, `YYYY-MM` or
-`YYYY-MM-DD`. The agent is asked for dates of service, not dates of decisions
-or announcements. An election date alone leaves `start_date` as `null`, even
-if the election year is known.
+`YYYY-MM-DD`; unknown dates are `null`. The agent prefers the date someone
+assumed office but can use an appointment or election date when that is the
+best available evidence of a term’s start.
 
 Follow passage IDs through the result's `evidence`, then `source_id` through
 `sources` to the snapshot UUID. Funes checks that citations refer to supplied

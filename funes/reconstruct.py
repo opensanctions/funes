@@ -89,18 +89,11 @@ variants across sources. Do not omit someone just because dates are missing.
 Return separate terms for distinct periods of service, including explicitly
 dated renewals. If only a combined span is established, return it once.
 
-Report when service actually began and ended. An election, appointment,
-renewal or ceremony alone does not establish a start date, even to the year.
-For example, “elected on 15 March 2020” alone means start_date is null;
-“elected effective immediately on 15 March 2020” supports 2020-03-15.
-A resignation announcement, dismissal instruction or deadline alone does not
-establish the last day of service. Do not infer boundaries from term lengths
-or adjacent tenures.
-
-Resolve relative dates only with a cited anchor for the event. A publication
-date is not itself a service date. Use the most precise value supported for
-each boundary (YYYY, YYYY-MM or YYYY-MM-DD). If only the year is established,
-report the year. Leave unsupported boundaries null.
+Use dates of service, not publication dates. Prefer assumption of office to
+appointment or election; use the latter if the best available evidence of a
+term's start. Resolve relative dates only with a documented anchor. Do not
+extrapolate from expected term lengths or fill gaps from adjacent tenures.
+Use YYYY, YYYY-MM or YYYY-MM-DD at supported precision; leave unknown dates null.
 
 For each field cite the passage IDs (not source IDs) that together establish
 that value for that person and term. Include context needed to interpret it.
