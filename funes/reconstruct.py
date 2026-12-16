@@ -1,7 +1,6 @@
-"""Reconstruct one position's tenures from passages and optional frozen context."""
+"""Reconstruct one position's tenures from extracted passages alone."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
 from datetime import date
 from typing import Annotated
 from uuid import UUID
@@ -49,7 +48,6 @@ class Passage(BaseModel):
 
 
 class Findings(BaseModel):
-    additional_evidence: list[Passage]
     tenures: list[Tenure]
 
 
@@ -58,7 +56,6 @@ class Reconstruction(Findings):
     position: str
     sources: dict[int, UUID]
     evidence: list[Passage]
-    snapshots_loaded: list[int]
 
 
 def _merge(markdown: str, quotations: Iterable[str]) -> Iterable[str]:
@@ -78,15 +75,8 @@ def _merge(markdown: str, quotations: Iterable[str]) -> Iterable[str]:
         yield markdown[left:right]
 
 
-@dataclass
-class _Context:
-    pages: dict[int, CapturedPage]
-    evidence: list[Passage]
-    loaded: list[int] = field(default_factory=list)
-
-
 reconstruction_agent = Agent(
-    deps_type=_Context,
+    deps_type=set[int],
     output_type=Findings,
     retries=1,
     instructions="""
@@ -109,43 +99,15 @@ For each field cite the passage IDs (not source IDs) that together establish
 that value for that person and term. Include context needed to interpret it.
 Prefer direct support and include independent corroboration where available.
 If nothing identifies a holder, return an empty list of tenures.
-
-When more context could resolve a gap or ambiguity, use load_snapshot with the
-source_id to read the full frozen Markdown. If using new evidence, include it
-in additional_evidence with a fresh integer ID above the supplied IDs and cite
-it just like a supplied passage. Copy each quotation as one exact contiguous
-substring of that source's Markdown, preserving whitespace and formatting.
-Return an empty additional_evidence list if no new passages were used.
 """,
 )
 
 
-@reconstruction_agent.tool
-def load_snapshot(ctx: RunContext[_Context], source_id: int) -> str:
-    """Read the frozen Markdown for a source in the supplied evidence."""
-    page = ctx.deps.pages.get(source_id)
-    if page is None or page.markdown is None:
-        raise ModelRetry(f"No rendered snapshot for source {source_id}")
-    ctx.deps.loaded.append(source_id)
-    return page.markdown
-
-
 @reconstruction_agent.output_validator
-def validate_citations(ctx: RunContext[_Context], findings: Findings) -> Findings:
-    ids = {p.id for p in ctx.deps.evidence}
-    for passage in findings.additional_evidence:
-        if passage.id in ids:
-            raise ModelRetry(f"Duplicate passage ID {passage.id}")
-        if passage.source_id not in ctx.deps.loaded:
-            raise ModelRetry(f"Source {passage.source_id} was not loaded")
-        markdown = ctx.deps.pages[passage.source_id].markdown
-        assert markdown is not None
-        if passage.quotation not in markdown:
-            raise ModelRetry(f"Passage {passage.id} is not verbatim Markdown")
-        ids.add(passage.id)
+def validate_citations(ctx: RunContext[set[int]], findings: Findings) -> Findings:
     for tenure in findings.tenures:
         for claim in (tenure.holder, tenure.start_date, tenure.end_date):
-            if claim is not None and (unknown := set(claim.evidence) - ids):
+            if claim is not None and (unknown := set(claim.evidence) - ctx.deps):
                 raise ModelRetry(f"Unknown passage IDs for {claim.value}: {unknown}")
     return findings
 
@@ -182,25 +144,20 @@ async def reconstruct_tenures(
                 Passage(id=len(evidence) + 1, source_id=source_id, quotation=quote)
             )
 
-    context = _Context(
-        {i: p for i, p in sources.items() if quotations[p.snapshot_id]}, evidence
-    )
     if evidence:
         passages = TypeAdapter(list[Passage]).dump_json(evidence).decode()
         run = await reconstruction_agent.run(
             f"Target position: {pages[0].position}\n\nPassages:\n{passages}",
-            deps=context,
+            deps={p.id for p in evidence},
             model=model,
         )
-        findings = run.output
+        tenures = run.output.tenures
     else:
-        findings = Findings(additional_evidence=[], tenures=[])
+        tenures = []
     return Reconstruction(
         model=model,
         position=pages[0].position,
         sources={i: p.snapshot_id for i, p in sources.items()},
         evidence=evidence,
-        snapshots_loaded=context.loaded,
-        additional_evidence=findings.additional_evidence,
-        tenures=findings.tenures,
+        tenures=tenures,
     )

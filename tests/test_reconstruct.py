@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic_ai.exceptions import UnexpectedModelBehavior
-from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from funes.capture import CapturedPage
@@ -38,16 +38,16 @@ def run(pages, results, function):
         return asyncio.run(reconstruct_tenures(pages, results, model="test"))
 
 
-def answer(info, tenures, extra):
-    args = {"tenures": tenures, "additional_evidence": extra}
+def answer(info, tenures):
+    args = {"tenures": tenures}
     return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, args)])
 
 
 def test_union_is_blind_ordered_within_snapshot_and_attributed_by_field():
     first = capture("Director-General: Sam.\nSam took office in 2020.\nUnrelated.")
-    second = capture("## Sam Example\nShe left in June 2024.")
+    second = capture("## Unselected heading\nSam left in June 2024.")
     results = [
-        extract(second, "She left in June 2024."),
+        extract(second, "Sam left in June 2024."),
         extract(first, "Sam took office", "Director-General: Sam."),
         extract(
             first, "took office in 2020.", "Director-General: Sam.", model="extractor-b"
@@ -55,68 +55,44 @@ def test_union_is_blind_ordered_within_snapshot_and_attributed_by_field():
     ]
     tenures = [
         {
-            "holder": {"value": "Sam Example", "evidence": [1, 4]},
+            "holder": {"value": "Sam", "evidence": [1, 3]},
             "start_date": {"value": "2020", "evidence": [2]},
-            "end_date": {"value": "2024-06", "evidence": [3, 4]},
+            "end_date": {"value": "2024-06", "evidence": [3]},
         }
     ]
-    extra = [{"source_id": 2, "id": 4, "quotation": "## Sam Example"}]
 
     def reconstruct(messages, info):
-        if len(messages) == 1:
-            prompt = messages[0].parts[0].content
-            assert first.position in prompt
-            assert "extractor-" not in prompt + info.instructions
-            assert "Sam Example" not in prompt
-            assert json.loads(prompt.split("Passages:\n")[1]) == [
-                {"id": 1, "source_id": 1, "quotation": "Director-General: Sam."},
-                {"id": 2, "source_id": 1, "quotation": "Sam took office in 2020."},
-                {"id": 3, "source_id": 2, "quotation": "She left in June 2024."},
-            ]
-            return ModelResponse(
-                parts=[ToolCallPart("load_snapshot", {"source_id": 2})]
-            )
-        tool = messages[-1].parts[0]
-        assert isinstance(tool, ToolReturnPart) and tool.content == second.markdown
-        return answer(info, tenures, extra)
+        assert not info.function_tools
+        prompt = messages[0].parts[0].content
+        assert first.position in prompt
+        assert "extractor-" not in prompt + info.instructions
+        assert "Unselected heading" not in prompt + info.instructions
+        assert json.loads(prompt.split("Passages:\n")[1]) == [
+            {"id": 1, "source_id": 1, "quotation": "Director-General: Sam."},
+            {"id": 2, "source_id": 1, "quotation": "Sam took office in 2020."},
+            {"id": 3, "source_id": 2, "quotation": "Sam left in June 2024."},
+        ]
+        return answer(info, tenures)
 
     result = run([first, second], results, reconstruct)
     assert result.sources == {1: first.snapshot_id, 2: second.snapshot_id}
-    assert result.snapshots_loaded == [2]
-    assert result.model_dump()["additional_evidence"] == extra
     assert result.model_dump()["tenures"] == tenures
 
 
-@pytest.mark.parametrize(
-    "error", ["unknown", "unread", "collision", "fabricated", "date"]
-)
-def test_rejects_unsupported_citations_and_impossible_dates(error):
-    page = capture("## Sam\nDirector since 2024.")
-    extra = {"source_id": 1, "id": 2, "quotation": "## Sam"}
+@pytest.mark.parametrize(("start", "citation"), [("2024", 2), ("2024-02-31", 1)])
+def test_rejects_unsupported_citations_and_impossible_dates(start, citation):
+    page = capture("Sam has been Director since 2024.")
     tenure = {
-        "holder": {"value": "Sam", "evidence": [2]},
-        "start_date": {"value": "2024", "evidence": [1]},
+        "holder": {"value": "Sam", "evidence": [1]},
+        "start_date": {"value": start, "evidence": [citation]},
         "end_date": None,
     }
-    if error == "unknown":
-        tenure["start_date"]["evidence"] = [3]
-    if error == "collision":
-        extra["id"] = 1
-        tenure["holder"]["evidence"] = [1]
-    if error == "fabricated":
-        extra["quotation"] = "# Sam Example"
-    if error == "date":
-        tenure["start_date"]["value"] = "2024-02-31"
 
-    def reconstruct(messages, info):
-        if len(messages) == 1 and error != "unread":
-            return ModelResponse(
-                parts=[ToolCallPart("load_snapshot", {"source_id": 1})]
-            )
-        return answer(info, [tenure], [extra])
+    def reconstruct(_messages, info):
+        return answer(info, [tenure])
 
     with pytest.raises(UnexpectedModelBehavior):
-        run([page], [extract(page, "Director since 2024.")], reconstruct)
+        run([page], [extract(page, page.markdown)], reconstruct)
 
 
 def test_no_evidence_is_distinct_from_missing_or_mismatched_inputs():

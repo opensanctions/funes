@@ -4,7 +4,7 @@ Funes collects evidence about holders of named public positions from supplied pa
 The starter list in `datasets/positions.yaml` contains only `position` and `urls`.
 Funes captures those URLs with Pravda and extracts verbatim passages from the
 rendered pages as Markdown. A separate experimental agent reconstructs tenures
-for one position from passages and optional frozen context. There is no discovery.
+for one position from the extracted passages alone. There is no discovery.
 
 ## Conventions
 

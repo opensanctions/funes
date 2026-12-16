@@ -88,14 +88,12 @@ for stable source IDs; passage IDs are local to a reconstruction.
 
 Funes joins results by snapshot ID, checks the position and URL, and merges
 only overlapping passages within each snapshot. For repeated text it uses the
-first exact occurrence. The agent sees the position and numbered passages, not
-extractor identities. It can request full Markdown from a cited source via
-`load_snapshot`. It cannot fetch new pages.
+first exact occurrence. The agent sees only the position and numbered passages.
+It cannot read the full snapshots, fetch new pages or see extractor identities.
 
 Each tenure has a `holder`, `start_date` and `end_date`. Each known field has a
 `value` and a list of passage IDs in `evidence`. Dates use `YYYY`, `YYYY-MM` or
 `YYYY-MM-DD`; unknown dates are `null`. Follow passage IDs through the result's
-`evidence` and `additional_evidence`, then `source_id` through `sources` to the
-snapshot UUID. `snapshots_loaded` records consultations even when no new text
-is cited. Funes checks references and verbatim quotations, not whether the
-passages establish the claims.
+`evidence`, then `source_id` through `sources` to the snapshot UUID. Funes
+checks that citations refer to supplied passages, not whether those passages
+establish the claims.
