@@ -1,8 +1,8 @@
 # Funes
 
 Funes collects verbatim passages about who held a named public position and
-when. It does not search for sources, group quotations by person or reconstruct
-tenures.
+when. It does not search for sources. A separate experimental Python API can
+reconstruct tenures from those passages.
 
 The curated list, [`datasets/positions.yaml`](datasets/positions.yaml), pairs
 38 positions with 50 distinct URLs. The first four positions retain the original
@@ -77,3 +77,25 @@ extraction rather than producing a `miss`.
 Missing renders are `broken` without a model call. Infrastructure and model
 errors stop the command rather than being reported as page outcomes. Both
 steps write one record at a time, so completed records survive an interruption.
+
+## Reconstruct one position (experimental)
+
+Call `await funes.reconstruct.reconstruct_tenures(pages, results, model=model)`
+with a list of `CapturedPage` objects for one position and `ExtractionResult`
+objects for those snapshots. Supply at least one result per snapshot. You can
+combine extractions from several models. Keep the same page order across runs
+for stable source IDs; passage IDs are local to a reconstruction.
+
+Funes joins results by snapshot ID, checks the position and URL, and merges
+only overlapping passages within each snapshot. For repeated text it uses the
+first exact occurrence. The agent sees the position and numbered passages, not
+extractor identities. It can request full Markdown from a cited source via
+`load_snapshot`. It cannot fetch new pages.
+
+Each tenure has a `holder`, `start_date` and `end_date`. Each known field has a
+`value` and a list of passage IDs in `evidence`. Dates use `YYYY`, `YYYY-MM` or
+`YYYY-MM-DD`; unknown dates are `null`. Follow passage IDs through the result's
+`evidence` and `additional_evidence`, then `source_id` through `sources` to the
+snapshot UUID. `snapshots_loaded` records consultations even when no new text
+is cited. Funes checks references and verbatim quotations, not whether the
+passages establish the claims.
